@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>관계의 몸짓 — Gesture of Relation (Hand Tracking)</title>
+<style>
+  :root{
+    --bg: #0b0d10;
+    --warm-a: #f2a06b;
+    --warm-b: #e8674f;
+    --cool-a: #5ad0c9;
+    --cool-b: #6c7bff;
+    --ink: #eef1f2;
+    --dim: rgba(238,241,242,0.45);
+  }
+  *{ box-sizing:border-box; }
+  html,body{
+    margin:0; padding:0; height:100%; overflow:hidden;
+    background:var(--bg);
+    font-family: -apple-system, "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  #stage{ position:relative; width:100%; height:100vh; }
+  canvas{ position:absolute; inset:0; display:block; touch-action:none; }
+  #video{ display:none; }
+
+  #camPreview{
+    position:absolute;
+    right: clamp(18px,3vw,40px);
+    bottom: 84px;
+    width: 200px;
+    aspect-ratio: 4/3;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid rgba(238,241,242,0.2);
+    background: #000;
+    pointer-events:none;
+    opacity: 0.85;
+  }
+  #camPreview video, #camPreview canvas{
+    position:absolute; inset:0; width:100%; height:100%; object-fit:cover;
+    transform: scaleX(-1);
+  }
+
+  .frame{
+    position:absolute; inset:0; pointer-events:none;
+    display:flex; flex-direction:column; justify-content:space-between;
+    padding: clamp(18px,3vw,40px);
+  }
+  .top-row{ display:flex; justify-content:space-between; align-items:flex-start; }
+  .title{
+    color:var(--ink);
+    font-weight:700;
+    font-size: clamp(18px, 2.4vw, 26px);
+    letter-spacing:-0.02em;
+    line-height:1.3;
+  }
+  .title small{
+    display:block;
+    font-weight:400;
+    font-size:0.5em;
+    letter-spacing:0.08em;
+    color:var(--dim);
+    margin-top:4px;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-style: italic;
+  }
+  .hint{
+    color:var(--dim);
+    font-size: clamp(11px,1.3vw,13px);
+    text-align:right;
+    line-height:1.6;
+    max-width:240px;
+  }
+  .bottom-row{
+    display:flex; justify-content:space-between; align-items:flex-end;
+    pointer-events:auto;
+  }
+  .caption{
+    color:var(--dim);
+    font-size: clamp(11px,1.3vw,13px);
+    max-width: 360px;
+    line-height:1.6;
+  }
+  .counter{
+    color:var(--dim);
+    font-size: 11px;
+    letter-spacing:0.08em;
+    text-align:right;
+  }
+  .counter b{ color:var(--ink); font-weight:700; font-size:15px; }
+
+  button#reset{
+    pointer-events:auto;
+    background:transparent;
+    border:1px solid rgba(238,241,242,0.25);
+    color:var(--dim);
+    padding:8px 14px;
+    border-radius:999px;
+    font-size:11px;
+    letter-spacing:0.06em;
+    cursor:pointer;
+    transition: all .2s ease;
+  }
+  button#reset:hover{
+    border-color: var(--warm-a);
+    color: var(--ink);
+  }
+
+  #status{
+    position:absolute;
+    left: clamp(18px,3vw,40px);
+    bottom: 24px;
+    color: var(--dim);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    pointer-events:none;
+  }
+  #status.err{ color: var(--warm-b); }
+
+  #startOverlay{
+    position:absolute; inset:0;
+    background: rgba(11,13,16,0.92);
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:18px;
+    z-index: 10;
+    text-align:center;
+    padding: 24px;
+  }
+  #startOverlay h1{
+    color:var(--ink); font-size: clamp(20px,3vw,28px); margin:0; font-weight:700;
+  }
+  #startOverlay p{
+    color:var(--dim); font-size:13px; line-height:1.7; max-width:420px; margin:0;
+  }
+  #startBtn{
+    background: linear-gradient(90deg, var(--warm-a), var(--cool-b));
+    border:none; color:#0b0d10; font-weight:700;
+    padding: 12px 28px; border-radius:999px; cursor:pointer;
+    font-size:14px; letter-spacing:0.02em;
+  }
+  #startBtn:disabled{ opacity:0.5; cursor:default; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <video id="video" playsinline autoplay muted></video>
+  <div id="camPreview">
+    <video id="videoMirror" playsinline autoplay muted></video>
+  </div>
+
+  <div class="frame">
+    <div class="top-row">
+      <div class="title">관계의 몸짓<small>Gesture of Relation — hand-tracking study</small></div>
+      <div class="hint">손을 움직이면 흔적이 생기고,<br>가까워진 흔적끼리 이어집니다.<br>엄지와 검지를 맞대면(핀치) 한 순간이 새겨집니다.</div>
+    </div>
+    <div class="bottom-row">
+      <div class="caption">카메라 속 손짓이 만든 점들이 서로의 거리로 관계를 맺습니다.<br>이 작품은 참여자의 몸짓 없이는 완성되지 않습니다.</div>
+      <div style="display:flex; flex-direction:column; align-items:flex-end; gap:10px;">
+        <div class="counter">새겨진 순간 &nbsp;<b id="signCount">0</b></div>
+        <button id="reset">화면 비우기</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="status">카메라 대기 중…</div>
+
+  <div id="startOverlay">
+    <h1>관계의 몸짓</h1>
+    <p>이 작품은 웹캠으로 손의 움직임을 추적합니다.<br>카메라 권한을 허용하고 시작해주세요. 영상은 저장되거나 전송되지 않습니다.</p>
+    <button id="startBtn">카메라로 시작하기</button>
+    <a href="mouse.html" style="color:rgba(238,241,242,0.45); font-size:12px; text-decoration:underline; text-underline-offset:4px;">웹캠 없이 마우스로 체험하기 →</a>
+  </div>
+</div>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const video = document.getElementById('video');
+const videoMirror = document.getElementById('videoMirror');
+const statusEl = document.getElementById('status');
+const startOverlay = document.getElementById('startOverlay');
+const startBtn = document.getElementById('startBtn');
+let W, H, DPR;
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * DPR;
+  canvas.height = H * DPR;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- state ----------
+let trail = [];       // moving points left by gesture
+let signs = [];        // "captured" freeze moments (pinch)
+let signCount = 0;
+const signCountEl = document.getElementById('signCount');
+
+// per-hand tracking (supports up to 2 hands)
+const handStates = {}; // key: handIndex -> { last:{x,y,t}, pinching:bool }
+
+function warmCool(t){
+  const c1 = [242,160,107]; // warm-a
+  const c2 = [108,123,255]; // cool-b
+  const r = Math.round(c1[0] + (c2[0]-c1[0])*t);
+  const g = Math.round(c1[1] + (c2[1]-c1[1])*t);
+  const b = Math.round(c1[2] + (c2[2]-c1[2])*t);
+  return `${r},${g},${b}`;
+}
+
+function addTrailPoint(x, y, speed){
+  trail.push({
+    x, y,
+    born: performance.now(),
+    life: 2600 + Math.random()*800,
+    r: 1.4 + Math.min(speed*0.06, 3.2),
+    hueT: Math.max(0, Math.min(1, x / W))
+  });
+  if (trail.length > 260) trail.shift();
+}
+
+function addSign(x, y){
+  signs.push({ x, y, born: performance.now(), life: 3200 });
+  signCount++;
+  signCountEl.textContent = signCount;
+}
+
+function handleMove(handIdx, x, y){
+  const now = performance.now();
+  const state = handStates[handIdx] || (handStates[handIdx] = { last: null, pinching: false });
+  let speed = 0;
+  if (state.last){
+    const dt = Math.max(now - state.last.t, 1);
+    const dist = Math.hypot(x-state.last.x, y-state.last.y);
+    speed = dist / dt * 16;
+  }
+  addTrailPoint(x, y, speed);
+  state.last = { x, y, t: now };
+}
+
+document.getElementById('reset').addEventListener('click', () => {
+  trail = []; signs = []; signCount = 0; signCountEl.textContent = 0;
+});
+
+// ---------- render loop ----------
+function frame(){
+  const now = performance.now();
+
+  ctx.fillStyle = 'rgba(11,13,16,0.14)';
+  ctx.fillRect(0,0,W,H);
+
+  trail = trail.filter(p => now - p.born < p.life);
+  signs = signs.filter(s => now - s.born < s.life);
+
+  for (let i=0; i<trail.length; i++){
+    const a = trail[i];
+    const aAge = (now - a.born) / a.life;
+    const aAlpha = 1 - aAge;
+    for (let j=i+1; j<trail.length; j++){
+      const b = trail[j];
+      const dx = a.x-b.x, dy = a.y-b.y;
+      const dist = Math.hypot(dx,dy);
+      if (dist < 90){
+        const bAge = (now - b.born) / b.life;
+        const alpha = (1-dist/90) * aAlpha * (1-bAge) * 0.5;
+        if (alpha > 0.02){
+          const t = (a.hueT + b.hueT)/2;
+          ctx.strokeStyle = `rgba(${warmCool(t)},${alpha})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y);
+          ctx.stroke();
+        }
+      }
+    }
+    const col = warmCool(a.hueT);
+    ctx.beginPath();
+    ctx.fillStyle = `rgba(${col},${aAlpha*0.9})`;
+    ctx.arc(a.x, a.y, a.r, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  signs.forEach(s => {
+    const age = (now - s.born) / s.life;
+    const ease = 1 - Math.pow(1-age, 3);
+    const radius = 10 + ease * 46;
+    const alpha = (1-age) * 0.9;
+    ctx.beginPath();
+    ctx.strokeStyle = `rgba(${warmCool(s.x/W)},${alpha})`;
+    ctx.lineWidth = 1.6;
+    ctx.arc(s.x, s.y, radius, 0, Math.PI*2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.fillStyle = `rgba(${warmCool(s.x/W)},${alpha*0.7})`;
+    ctx.arc(s.x, s.y, 2.4, 0, Math.PI*2);
+    ctx.fill();
+  });
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- hand tracking ----------
+let handLandmarker = null;
+let lastVideoTime = -1;
+const PINCH_THRESHOLD = 0.055; // normalized landmark distance
+
+async function initHandLandmarker(){
+  statusEl.textContent = '모델 불러오는 중…';
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+  );
+  handLandmarker = await HandLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+      delegate: "GPU"
+    },
+    runningMode: "VIDEO",
+    numHands: 2
+  });
+}
+
+async function startCamera(){
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { width: 640, height: 480, facingMode: "user" },
+    audio: false
+  });
+  video.srcObject = stream;
+  videoMirror.srcObject = stream;
+  await new Promise(res => { video.onloadedmetadata = () => { video.play(); res(); }; });
+}
+
+function detectLoop(){
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime){
+    lastVideoTime = video.currentTime;
+    const result = handLandmarker.detectForVideo(video, performance.now());
+    processHands(result);
+  }
+  requestAnimationFrame(detectLoop);
+}
+
+function processHands(result){
+  const seen = new Set();
+  if (result.landmarks && result.landmarks.length){
+    result.landmarks.forEach((lm, idx) => {
+      seen.add(idx);
+      // mirror x so movement matches what user sees (like a mirror)
+      const indexTip = lm[8];
+      const thumbTip = lm[4];
+      const x = (1 - indexTip.x) * W;
+      const y = indexTip.y * H;
+
+      handleMove(idx, x, y);
+
+      const pinchDist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y, indexTip.z - thumbTip.z);
+      const state = handStates[idx] || (handStates[idx] = { last: null, pinching: false });
+      const isPinching = pinchDist < PINCH_THRESHOLD;
+      if (isPinching && !state.pinching){
+        addSign(x, y);
+      }
+      state.pinching = isPinching;
+    });
+  }
+  // clean up stale hand states (hand left frame)
+  Object.keys(handStates).forEach(k => {
+    if (!seen.has(Number(k))) delete handStates[k];
+  });
+
+  statusEl.textContent = result.landmarks && result.landmarks.length
+    ? `추적 중 · 손 ${result.landmarks.length}개`
+    : '손을 카메라에 보여주세요';
+}
+
+startBtn.addEventListener('click', async () => {
+  startBtn.disabled = true;
+  startBtn.textContent = '준비 중…';
+  try{
+    await Promise.all([initHandLandmarker(), startCamera()]);
+    startOverlay.remove();
+    statusEl.textContent = '손을 카메라에 보여주세요';
+    detectLoop();
+  }catch(err){
+    console.error(err);
+    statusEl.classList.add('err');
+    statusEl.textContent = '카메라 권한이 필요합니다: ' + err.message;
+    startBtn.disabled = false;
+    startBtn.textContent = '다시 시도';
+  }
+});
+</script>
+</body>
+</html>

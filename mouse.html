@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>관계의 몸짓 — Gesture of Relation</title>
+<style>
+  :root{
+    --bg: #0b0d10;
+    --warm-a: #f2a06b;
+    --warm-b: #e8674f;
+    --cool-a: #5ad0c9;
+    --cool-b: #6c7bff;
+    --ink: #eef1f2;
+    --dim: rgba(238,241,242,0.45);
+  }
+  *{ box-sizing:border-box; }
+  html,body{
+    margin:0; padding:0; height:100%; overflow:hidden;
+    background:var(--bg);
+    font-family: -apple-system, "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  #stage{ position:relative; width:100%; height:100vh; }
+  canvas{ position:absolute; inset:0; display:block; touch-action:none; }
+
+  .frame{
+    position:absolute; inset:0; pointer-events:none;
+    display:flex; flex-direction:column; justify-content:space-between;
+    padding: clamp(18px,3vw,40px);
+  }
+  .top-row{ display:flex; justify-content:space-between; align-items:flex-start; }
+  .title{
+    color:var(--ink);
+    font-weight:700;
+    font-size: clamp(18px, 2.4vw, 26px);
+    letter-spacing:-0.02em;
+    line-height:1.3;
+  }
+  .title small{
+    display:block;
+    font-weight:400;
+    font-size:0.5em;
+    letter-spacing:0.08em;
+    color:var(--dim);
+    margin-top:4px;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-style: italic;
+  }
+  .hint{
+    color:var(--dim);
+    font-size: clamp(11px,1.3vw,13px);
+    text-align:right;
+    line-height:1.6;
+    max-width:220px;
+  }
+  .bottom-row{
+    display:flex; justify-content:space-between; align-items:flex-end;
+    pointer-events:auto;
+  }
+  .caption{
+    color:var(--dim);
+    font-size: clamp(11px,1.3vw,13px);
+    max-width: 360px;
+    line-height:1.6;
+  }
+  .counter{
+    color:var(--dim);
+    font-size: 11px;
+    letter-spacing:0.08em;
+    text-align:right;
+  }
+  .counter b{ color:var(--ink); font-weight:700; font-size:15px; }
+
+  button#reset{
+    pointer-events:auto;
+    background:transparent;
+    border:1px solid rgba(238,241,242,0.25);
+    color:var(--dim);
+    padding:8px 14px;
+    border-radius:999px;
+    font-size:11px;
+    letter-spacing:0.06em;
+    cursor:pointer;
+    transition: all .2s ease;
+  }
+  button#reset:hover{
+    border-color: var(--warm-a);
+    color: var(--ink);
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div class="frame">
+    <div class="top-row">
+      <div class="title">관계의 몸짓<small>Gesture of Relation — an interactive study</small></div>
+      <div class="hint">움직이면 흔적이 생기고,<br>가까워진 흔적끼리 이어집니다.<br>클릭 · 탭 하면 한 순간이 새겨집니다.</div>
+    </div>
+    <div class="bottom-row">
+      <div class="caption">몸짓이 만든 점들이 서로의 거리로 관계를 맺습니다.<br>이 작품은 참여자가 없으면 완성되지 않습니다.</div>
+      <div style="display:flex; flex-direction:column; align-items:flex-end; gap:10px;">
+        <div class="counter">새겨진 순간 &nbsp;<b id="signCount">0</b></div>
+        <button id="reset">화면 비우기</button>
+        <a href="index.html" style="color:rgba(238,241,242,0.45); font-size:11px; letter-spacing:0.06em; text-decoration:underline; text-underline-offset:4px; pointer-events:auto;">웹캠 손 추적 버전 →</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H, DPR;
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = canvas.clientWidth = window.innerWidth;
+  H = canvas.clientHeight = window.innerHeight;
+  canvas.width = W * DPR;
+  canvas.height = H * DPR;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- state ----------
+let trail = [];       // moving points left by gesture
+let signs = [];        // "captured" freeze moments (clicks/taps)
+let last = null;       // {x,y,t}
+let signCount = 0;
+const signCountEl = document.getElementById('signCount');
+
+function warmCool(t){
+  // t: 0..1 mixes warm (human hand) -> cool (digital/code)
+  const c1 = [242,160,107]; // warm-a
+  const c2 = [108,123,255]; // cool-b
+  const r = Math.round(c1[0] + (c2[0]-c1[0])*t);
+  const g = Math.round(c1[1] + (c2[1]-c1[1])*t);
+  const b = Math.round(c1[2] + (c2[2]-c1[2])*t);
+  return `${r},${g},${b}`;
+}
+
+function addTrailPoint(x, y, speed){
+  trail.push({
+    x, y,
+    born: performance.now(),
+    life: 2600 + Math.random()*800,
+    r: 1.4 + Math.min(speed*0.06, 3.2),
+    hueT: Math.max(0, Math.min(1, x / W)) // left = warm, right = cool
+  });
+  if (trail.length > 260) trail.shift();
+}
+
+function addSign(x, y){
+  signs.push({ x, y, born: performance.now(), life: 3200 });
+  signCount++;
+  signCountEl.textContent = signCount;
+}
+
+// ---------- pointer tracking ----------
+function handleMove(x, y){
+  const now = performance.now();
+  let speed = 0;
+  if (last){
+    const dt = Math.max(now - last.t, 1);
+    const dist = Math.hypot(x-last.x, y-last.y);
+    speed = dist / dt * 16; // normalize-ish
+  }
+  addTrailPoint(x, y, speed);
+  last = { x, y, t: now };
+}
+
+canvas.addEventListener('mousemove', e => handleMove(e.clientX, e.clientY));
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const t = e.touches[0];
+  if (t) handleMove(t.clientX, t.clientY);
+}, { passive:false });
+
+canvas.addEventListener('click', e => addSign(e.clientX, e.clientY));
+canvas.addEventListener('touchstart', e => {
+  const t = e.touches[0];
+  if (t) addSign(t.clientX, t.clientY);
+}, { passive:true });
+
+document.getElementById('reset').addEventListener('click', () => {
+  trail = []; signs = []; signCount = 0; signCountEl.textContent = 0;
+});
+
+// ---------- render loop ----------
+function frame(){
+  const now = performance.now();
+
+  // trailing fade
+  ctx.fillStyle = 'rgba(11,13,16,0.14)';
+  ctx.fillRect(0,0,W,H);
+
+  // prune
+  trail = trail.filter(p => now - p.born < p.life);
+  signs = signs.filter(s => now - s.born < s.life);
+
+  // connect nearby trail points
+  for (let i=0; i<trail.length; i++){
+    const a = trail[i];
+    const aAge = (now - a.born) / a.life;
+    const aAlpha = 1 - aAge;
+    for (let j=i+1; j<trail.length; j++){
+      const b = trail[j];
+      const dx = a.x-b.x, dy = a.y-b.y;
+      const dist = Math.hypot(dx,dy);
+      if (dist < 90){
+        const bAge = (now - b.born) / b.life;
+        const alpha = (1-dist/90) * aAlpha * (1-bAge) * 0.5;
+        if (alpha > 0.02){
+          const t = (a.hueT + b.hueT)/2;
+          ctx.strokeStyle = `rgba(${warmCool(t)},${alpha})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y);
+          ctx.stroke();
+        }
+      }
+    }
+    // point itself
+    const col = warmCool(a.hueT);
+    ctx.beginPath();
+    ctx.fillStyle = `rgba(${col},${aAlpha*0.9})`;
+    ctx.arc(a.x, a.y, a.r, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  // captured "signs" — expanding rings, a fixed gesture-moment
+  signs.forEach(s => {
+    const age = (now - s.born) / s.life;
+    const ease = 1 - Math.pow(1-age, 3);
+    const radius = 10 + ease * 46;
+    const alpha = (1-age) * 0.9;
+    ctx.beginPath();
+    ctx.strokeStyle = `rgba(${warmCool(s.x/W)},${alpha})`;
+    ctx.lineWidth = 1.6;
+    ctx.arc(s.x, s.y, radius, 0, Math.PI*2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.fillStyle = `rgba(${warmCool(s.x/W)},${alpha*0.7})`;
+    ctx.arc(s.x, s.y, 2.4, 0, Math.PI*2);
+    ctx.fill();
+  });
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
